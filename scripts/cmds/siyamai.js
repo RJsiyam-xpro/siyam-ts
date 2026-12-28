@@ -127,63 +127,39 @@ async function resolveGroqModels() {
 
 async function callAI(messages, isJson = false) {
   const errors = [];
-
-  if (GROQ_API_KEY) {
-    const groqModels = await resolveGroqModels();
-    for (const model of groqModels) {
+  for (const name of providerConfig.getProviderOrder()) {
+    const provider = AI_PROVIDERS[name];
+    if (!provider.apiKey || (name === "cloudflare" && !provider.accountId)) continue;
+    for (const model of [provider.model, ...(provider.fallbackModels || [])]) {
       try {
-        const payload = {
-          model,
-          messages: messages,
-          temperature: 0.75,
-          max_tokens: 4096
-        };
-        if (isJson) payload.response_format = { type: "json_object" };
-        const res = await axios.post("https://api.groq.com/openai/v1/chat/completions", payload, {
-          headers: {
-            "Authorization": `Bearer ${GROQ_API_KEY}`,
-            "Content-Type": "application/json"
-          },
-          timeout: 30000
-        });
-        const content = res.data?.choices?.[0]?.message?.content;
-        if (content) return content;
-      } catch (err) {
-        const status = err.response?.status || err.message;
-        errors.push(`Groq(${model}): ${status}`);
-        if (status === 401 || status === 403) break;
-      }
+        let response;
+        if (name === "gemini") {
+          const systemText = messages.filter(item => item.role === "system").map(item => item.content).join("\n\n");
+          const contents = messages.filter(item => item.role !== "system").map(item => ({ role: item.role === "assistant" ? "model" : "user", parts: [{ text: String(item.content || "") }] }));
+          response = await axios.post(provider.endpoint + encodeURIComponent(model) + ":generateContent?key=" + encodeURIComponent(provider.apiKey), { systemInstruction: systemText ? { parts: [{ text: systemText }] } : undefined, contents, generationConfig: isJson ? { responseMimeType: "application/json", maxOutputTokens: AI_SETTINGS.maxTokens } : { temperature: 0.75, maxOutputTokens: AI_SETTINGS.maxTokens } }, { timeout: AI_SETTINGS.timeout });
+          const answer = response.data?.candidates?.[0]?.content?.parts?.map(part => part.text || "").join("").trim();
+          if (answer) return answer;
+        } else if (name === "cohere") {
+          response = await axios.post(provider.endpoint, { model, messages, max_tokens: AI_SETTINGS.maxTokens, temperature: 0.7 }, { headers: { Authorization: "Bearer " + provider.apiKey, "Content-Type": "application/json" }, timeout: AI_SETTINGS.timeout });
+          const answer = (response.data?.message?.content || []).map(part => part.text || "").join("").trim();
+          if (answer) return answer;
+        } else {
+          let endpoint = provider.endpoint;
+          if (name === "cloudflare") endpoint += encodeURIComponent(provider.accountId) + "/ai/v1/chat/completions";
+          const headers = { Authorization: "Bearer " + provider.apiKey, "Content-Type": "application/json" };
+          if (name === "openrouter") { headers["HTTP-Referer"] = "https://github.com/RJsiyam-xpro/siyam-ts"; headers["X-Title"] = "SIYAMAI"; }
+          const payload = { model, messages, temperature: 0.7, max_tokens: AI_SETTINGS.maxTokens };
+          if (isJson) payload.response_format = { type: "json_object" };
+          response = await axios.post(endpoint, payload, { headers, timeout: AI_SETTINGS.timeout });
+          const answer = response.data?.choices?.[0]?.message?.content || response.data?.result?.response || "";
+          if (answer) return String(answer).trim();
+        }
+        throw new Error("Empty provider response");
+      } catch (error) { errors.push(name + "/" + model + ": " + (error.response?.status || error.code || error.message)); }
     }
   }
-
-  if (GEMINI_API_KEY && GEMINI_API_KEY.startsWith("AIza")) {
-    const geminiModels = ["gemini-2.5-flash", "gemini-2.0-flash"];
-    for (const gModel of geminiModels) {
-      try {
-        const systemMsg = messages.find(m => m.role === 'system')?.content || "";
-        const userMsgs = messages.filter(m => m.role !== 'system').map(m => `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.content}`).join('\n');
-        const fullPrompt = `${systemMsg}\n\n${userMsgs}`;
-        const res = await axios.post(
-          `https://generativelanguage.googleapis.com/v1beta/models/${gModel}:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`,
-          {
-            contents: [{ parts: [{ text: fullPrompt }] }],
-            generationConfig: isJson ? { responseMimeType: "application/json" } : {}
-          },
-          { timeout: 30000 }
-        );
-        const gText = res.data?.candidates?.[0]?.content?.parts?.[0]?.text;
-        if (gText) return gText;
-      } catch (err) {
-        errors.push(`Gemini(${gModel}): ${err.response?.status || err.message}`);
-      }
-    }
-  } else if (GEMINI_API_KEY) {
-    errors.push("Gemini: Invalid key format (AIza... required)");
-  }
-
-  throw new Error(errors.length ? errors.slice(0, 4).join(" | ") : "API_KEY_MISSING");
+  throw new Error(errors.length ? errors.slice(0, 5).join(" | ") : "কোনো API Key কনফিগার করা নেই।");
 }
-
 function isBotAdmin(senderID, role = 0) {
   if (Number(role) >= 2) return true;
   const uid = String(senderID);
