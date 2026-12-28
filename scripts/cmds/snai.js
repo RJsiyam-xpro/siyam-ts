@@ -85,7 +85,7 @@ const spamTracker = new Map();
 const unloadedCommands = new Map();
 const processedEvents = new Map();
 const pendingScans = new Map();
-const voiceModes = new Map();
+const voiceModes = new Set();
 const eventLocks = new Map();
 let maintenanceMode = false;
 let autoCheckInterval = null;
@@ -548,19 +548,19 @@ async function handleIncomingEvent({ api, event, message, role }) {
   }
 
   const prefix = global.GoatBot?.config?.prefix || global.config?.PREFIX || "/";
-  if (body.startsWith(prefix)) {
+  if (body && body.startsWith(prefix)) {
     const cmdName = body.slice(prefix.length).trim().split(/\s+/)[0].toLowerCase();
     commandUsage.set(cmdName, (commandUsage.get(cmdName) || 0) + 1);
   }
 
   const triggers = ["siyamai", "sai"];
-  const lowerBody = body.trim().toLowerCase();
+  const lowerBody = String(body || "").trim().toLowerCase();
   const isTriggered = triggers.some(t => lowerBody === t || lowerBody.startsWith(t + " "));
   const isReplyToBot = messageReply && messageReply.senderID === api.getCurrentUserID();
 
   if (!isTriggered && !isReplyToBot && !hasAudio) return;
 
-  let promptText = body.trim();
+  let promptText = String(body || "").trim();
   if (isTriggered) {
     for (const t of triggers) {
       if (lowerBody === t) {
