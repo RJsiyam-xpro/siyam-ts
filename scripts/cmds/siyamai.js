@@ -439,10 +439,12 @@ function patchSiyamCommands() {
 
 function startAutoCheck() {
   if (autoCheckInterval) clearInterval(autoCheckInterval);
+  if (global.__siyamaiAutoCheckInterval) clearInterval(global.__siyamaiAutoCheckInterval);
   autoCheckInterval = setInterval(() => {
     patchSiyamCommands();
     patchSiyamEvents();
   }, 5000);
+  global.__siyamaiAutoCheckInterval = autoCheckInterval;
   autoCheckInterval.unref?.();
   setTimeout(() => {
     patchSiyamCommands();
@@ -589,6 +591,7 @@ Return JSON: {"intent": "...", "query": "...", "description": "...", "shortName"
       const filePath = path.join(folder, name + ".js");
       if (!name) return replyText(api, event, message, box("ফাইলের নাম বলো।"));
       if (parsed.intent === "DELETE_FILE") {
+        if ((!isEvent && name === configObject.name) || (isEvent && name === "siyamai.config")) return replyText(api, event, message, box("SIYAMAI-এর মূল ফাইল বা API কনফিগ Delete করা যাবে না।"));
         if (!fs.existsSync(filePath)) return replyText(api, event, message, box("ফাইলটি পাওয়া যায়নি: " + name + ".js"));
         await backupFile(filePath);
         await fs.remove(filePath);
