@@ -431,8 +431,8 @@ Return JSON: {"intent": "...", "query": "...", "description": "...", "shortName"
     if (parsed.intent === "SEARCH_WEB") {
       const res = await axios.get("https://html.duckduckgo.com/html/", { params: { q: parsed.query || promptText }, headers: { "User-Agent": "Mozilla/5.0" }, timeout: 15000 });
       const html = String(res.data || "");
-      const matches = [...html.matchAll(/<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>([\\s\\S]*?)<\\/a>/gi)].slice(0, 5);
-      const output = matches.map((item, index) => (index + 1) + ". " + item[2].replace(/<[^>]+>/g, "").trim() + "\\n" + item[1]).join("\\n\\n");
+      const matches = [...html.matchAll(new RegExp('class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>', "gi"))].slice(0, 5);
+      const output = matches.map((item, index) => (index + 1) + ". " + item[2].replace(/<[^>]+>/g, "").trim() + "\n" + item[1]).join("\n\n");
       return replyText(api, event, message, box(output || "সার্চে ফলাফল পাওয়া যায়নি।"));
     }
     if (parsed.intent === "IMAGE") return sendSiyamImage(message, parsed.query || promptText);
