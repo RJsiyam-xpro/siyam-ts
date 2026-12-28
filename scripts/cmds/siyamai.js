@@ -226,7 +226,10 @@ async function callAI(messages, isJson = false) {
   for (const name of providerConfig.getProviderOrder()) {
     const provider = AI_PROVIDERS[name];
     if (!provider.apiKey || (name === "cloudflare" && !provider.accountId)) continue;
-    for (const model of [provider.model, ...(provider.fallbackModels || [])]) {
+    const providerModels = name === "cohere"
+      ? [provider.model, "command-r-plus-08-2024"]
+      : [provider.model, ...(provider.fallbackModels || [])];
+    for (const model of providerModels) {
       try {
         let response;
         if (name === "gemini") {
