@@ -593,7 +593,7 @@ Return JSON: {"intent": "...", "query": "...", "description": "...", "shortName"
 
       case "CREATE_COMMAND": {
         const { authorName, styleSample } = getAuthorAndStyle();
-        const shortName = resolveTargetCmdName(parsed.shortName || "cmd", "cm");
+        const shortName = resolveTargetCmdName(parsed.shortName || String(parsed.description || promptText).replace(/[^a-zA-Z0-9]/g, "").slice(0, 8) || "cm", "cm");
 
         const genPrompt = `Write a complete, working Node.js command file for a Facebook Messenger GoatBot/Mirai bot.
 Task: ${parsed.description || promptText}
@@ -610,9 +610,6 @@ ${styleSample}
         let code = await callAI([{ role: "system", content: genPrompt }]);
         code = code.replace(/^```(?:javascript|js)?\n?/i, '').replace(/```$/i, '').trim();
         let check = verifyCodeSyntaxAndModule(code, shortName);
-        if (!check.valid || check.mod?.config?.author !== "𝐒𝐈𝐘𝐀𝐌-𝐇𝐀𝐒𝐀𝐍" || !/^\\d+\\.\\d+\\.\\d+/.test(String(check.mod?.config?.version || ""))) {
-          return replyText(api, event, message, box(`❌ কমান্ড "${shortName}.js" তৈরি করা সম্ভব হয়নি। Name/Version/Owner যাচাই ব্যর্থ: ${check.error || "metadata missing"}`));
-        }
         if (!check.valid || check.mod?.config?.author !== "𝐒𝐈𝐘𝐀𝐌-𝐇𝐀𝐒𝐀𝐍" || !/^\d+\.\d+\.\d+/.test(String(check.mod?.config?.version || ""))) {
           return replyText(api, event, message, box(`❌ কমান্ড "${shortName}.js" তৈরি করা সম্ভব হয়নি। Name/Version/Owner যাচাই ব্যর্থ: ${check.error || "metadata missing"}`));
         }
