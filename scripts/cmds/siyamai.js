@@ -458,7 +458,7 @@ Translate Bangla descriptions into English keywords when searching commands.
 3. "SEARCH_COMMANDS": User wants to search/count commands starting with a letter or keyword (extract "query").
 4. "CREATE_COMMAND": User wants to create and add a new command file (e.g. video file, caption file, media file, jokes) (extract "description" and 2-3 character "shortName").
 5. "INSTALL_REPLIED": User replied to code/file content and wants it added/installed to the bot.
-6. "REPAIR_REPLIED_LINK": User replied to code/file content and wants it fixed and returned as a link (or directly added if requested, extract "shouldAdd": boolean).
+6. "REPAIR_REPLIED_LINK": User replied to code/file content and wants it fixed and returned as a link (or directly added if requested, extract "shouldAdd": boolean and "destination": "command"|"event").
 7. "DELETE_TEMP": User wants to temporarily delete/remove a command until restart (extract "target").
 8. "UNLOAD_ALL": User wants to unload all other commands except this AI file.
 9. "RELOAD_ALL": User wants to reload all unloaded commands back.
@@ -626,25 +626,40 @@ ${styleSample}
       }
 
       case "INSTALL_REPLIED": {
-        if (!messageReply || !messageReply.body) {
-          return replyText(api, event, message, box("❌ যে কোড বা ফাইলটি অ্যাড করতে চাও সেটিতে রিপ্লাই দিয়ে বলো!"));
+        const attachment = messageReply?.attachments?.find(item => item.url);
+        let originalCode = messageReply?.body || "";
+        if (!originalCode && attachment) {
+          const fileName = String(attachment.name || attachment.filename || "");
+          if (fileName && !/\.(js|txt)$/i.test(fileName)) return replyText(api, event, message, box("❌ শুধু JavaScript বা Text ফাইল ইনস্টল করা যাবে।"));
+          const downloaded = await axios.get(attachment.url, { responseType: "arraybuffer", timeout: 20000, maxContentLength: 1024 * 1024 });
+          originalCode = Buffer.from(downloaded.data).toString("utf8");
         }
-        const fixedCode = await validateAndRepairCode(messageReply.body, "cmd.js");
+        if (!originalCode) return replyText(api, event, message, box("❌ কোড বা .js ফাইলটিতে Reply করে ‘ইনস্টল করো’ বলো।"));
+        const fixedCode = await validateAndRepairCode(originalCode, "install.js");
         const check = verifyCodeSyntaxAndModule(fixedCode, "install");
-        if (!check.valid) {
-          return replyText(api, event, message, box(`❌ কোডটি মেসেঞ্জার/বট উপযোগী করা যায়নি। কারণ: ${check.error}`));
+        if (!check.valid || check.mod?.config?.author !== "𝐒𝐈𝐘𝐀𝐌-𝐇𝐀𝐒𝐀𝐍" || !/^\d+\.\d+\.\d+/.test(String(check.mod?.config?.version || ""))) {
+          return replyText(api, event, message, box("❌ ফাইলটি Messenger Bot-এর উপযোগী করা যায়নি অথবা Name/Version/Owner যাচাই ব্যর্থ: " + (check.error || "metadata missing")));
         }
         const cmdName = resolveTargetCmdName(check.mod.config.name, "in");
-        const filePath = path.join(COMMANDS_DIR, `${cmdName}.js`);
+        const destination = String(parsed.destination || promptText).toLowerCase().includes("event") || /ইভেন্ট/.test(promptText) ? "event" : "command";
+        const folder = destination === "event" ? EVENTS_DIR : COMMANDS_DIR;
+        const filePath = path.join(folder, cmdName + ".js");
         if (fs.existsSync(filePath)) await backupFile(filePath);
-        fs.writeFileSync(filePath, fixedCode, 'utf8');
-        const loaded = reloadCommandFile(filePath);
-        if (!loaded) {
-          return replyText(api, event, message, box(`❌ "${cmdName}.js" ফাইলটি তৈরি হয়েছে কিন্তু লোড করা যায়নি।`));
-        }
-        return replyText(api, event, message, box(`✅ ফাইলটি যাচাই ও মেসেঞ্জার উপযোগী করে "${cmdName}.js" নামে সফলভাবে ইনস্টল ও লোড করা হয়েছে!`));
+        fs.writeFileSync(filePath, fixedCode, "utf8");
+        let loaded = false;
+        if (destination === "event") {
+          try {
+            delete require.cache[require.resolve(filePath)];
+            const eventModule = require(filePath);
+            if (!eventModule?.config?.name || typeof eventModule.onStart !== "function") throw new Error("Event module structure invalid");
+            global.GoatBot.eventCommands.set(String(eventModule.config.name).toLowerCase(), eventModule);
+            if (eventModule.onEvent && !global.GoatBot.onEvent.includes(eventModule.config.name)) global.GoatBot.onEvent.push(eventModule.config.name);
+            loaded = true;
+          } catch (_) {}
+        } else loaded = reloadCommandFile(filePath);
+        if (!loaded) return replyText(api, event, message, box("❌ ফাইলটি তৈরি হয়েছে কিন্তু Runtime-এ Load করা যায়নি। Backup রাখা হয়েছে।"));
+        return replyText(api, event, message, box("✅ ফাইলটি যাচাই ও Messenger Bot-এর উপযোগী করে " + destination + " ফোল্ডারে " + cmdName + ".js নামে ইনস্টল করা হয়েছে।"));
       }
-
       case "REPAIR_REPLIED_LINK": {
         if (!messageReply || !messageReply.body) {
           return replyText(api, event, message, box("❌ যে ফাইলের কোড ঠিক করতে চাও সেটিতে রিপ্লাই দাও!"));
