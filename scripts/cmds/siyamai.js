@@ -505,7 +505,7 @@ async function handleIncomingEvent({ api, event, message, role }) {
         promptText = "হ্যালো";
         break;
       } else if (lowerBody.startsWith(t + " ")) {
-        promptText = body.trim().slice(t.length).trim();
+        promptText = bodyText.slice(t.length).trim();
         break;
       }
     }
