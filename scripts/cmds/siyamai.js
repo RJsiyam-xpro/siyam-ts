@@ -29,6 +29,7 @@ let cachedGroqModelsAt = 0;
 function box(text) {
   const botName = global.GoatBot?.config?.nickNameBot || "SIYAMAI";
   return `${HEADER}\n\n${text}\n\n🤖 ${botName}\n${FOOTER}\n𝐎𝐰𝐧𝐞𝐫: 𝐒𝐈𝐘𝐀𝐌-𝐇𝐀𝐒𝐀𝐍`;
+}
 
 function isDuplicateEvent(event) {
   const mid = event?.messageID;
