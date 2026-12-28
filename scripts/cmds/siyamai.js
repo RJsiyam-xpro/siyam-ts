@@ -487,6 +487,36 @@ Return JSON: {"intent": "...", "query": "...", "description": "...", "shortName"
     if (parsed.intent === "VOICE_ON") { voiceModes.add(String(event.threadID) + ":" + String(senderID)); return replyText(api, event, message, box("🎙️ Voice Mode চালু হয়েছে।")); }
     if (parsed.intent === "VOICE_OFF") { voiceModes.delete(String(event.threadID) + ":" + String(senderID)); return replyText(api, event, message, box("🔇 Voice Mode বন্ধ হয়েছে।")); }
 
+    const adminOnlyIntents = [
+      "CHECK_COMMANDS", "FIX_COMMANDS", "CREATE_COMMAND",
+      "INSTALL_REPLIED", "REPAIR_REPLIED_LINK", "DELETE_TEMP",
+      "UNLOAD_ALL", "RELOAD_ALL", "REMOVE_ADMIN", "GET_FILE_CODE", "EVENT_TOGGLE", "MAINTENANCE_ON", "MAINTENANCE_OFF", "UNLOAD_FILE", "LOAD_FILE", "DELETE_FILE", "RESTORE_FILE", "EVENT_TOGGLE", "MAINTENANCE_ON", "MAINTENANCE_OFF", "UNLOAD_FILE", "LOAD_FILE"
+    ];
+
+    if (adminOnlyIntents.includes(parsed.intent) && !admin) {
+      return replyText(api, event, message, box("এই কাজগুলা শুধু আমার বসের (বট অ্যাডমিন) জন্য! তোর পারমিশন নাই, সাধারণ কথা বল। 😏"));
+    }
+
+    if (parsed.intent === "DELETE_FILE" || parsed.intent === "RESTORE_FILE") {
+      const name = String(parsed.target || "").replace(/\.js$/i, "").replace(/[^a-zA-Z0-9_-]/g, "").toLowerCase();
+      const isEvent = String(parsed.destination || promptText).toLowerCase().includes("event") || /ইভেন্ট/.test(promptText);
+      const folder = isEvent ? EVENTS_DIR : COMMANDS_DIR;
+      const filePath = path.join(folder, name + ".js");
+      if (!name) return replyText(api, event, message, box("ফাইলের নাম বলো।"));
+      if (parsed.intent === "DELETE_FILE") {
+        if (!fs.existsSync(filePath)) return replyText(api, event, message, box("ফাইলটি পাওয়া যায়নি: " + name + ".js"));
+        await backupFile(filePath);
+        await fs.remove(filePath);
+        if (isEvent) global.GoatBot?.eventCommands?.delete(name);
+        else getCommandRegistry().delete(name);
+        return replyText(api, event, message, box("🗑️ " + name + ".js Delete করা হয়েছে। Backup রাখা হয়েছে।"));
+      }
+      const backups = fs.existsSync(BACKUP_DIR) ? fs.readdirSync(BACKUP_DIR).filter(item => item.startsWith(name + ".js.") && item.endsWith(".bak")).sort().reverse() : [];
+      if (!backups.length) return replyText(api, event, message, box("এই ফাইলের Backup পাওয়া যায়নি।"));
+      await fs.copy(path.join(BACKUP_DIR, backups[0]), filePath);
+      if (isEvent) return replyText(api, event, message, box("♻️ Event ফাইল Restore হয়েছে। Event Loader-এর জন্য Bot Restart প্রয়োজন।"));
+      return replyText(api, event, message, box(reloadCommandFile(filePath) ? "♻️ " + name + ".js Restore ও Reload হয়েছে।" : "ফাইল Restore হয়েছে, তবে Reload ব্যর্থ হয়েছে।"));
+    }
     if (parsed.intent === "EVENT_TOGGLE") {
       const eventName = String(parsed.eventName || (/leave|বিদায়/i.test(promptText) ? "leave" : "welcome")).toLowerCase();
       const enabled = Boolean(parsed.enabled);
@@ -527,16 +557,6 @@ Return JSON: {"intent": "...", "query": "...", "description": "...", "shortName"
         return replyText(api, event, message, box("✅ " + name + " আবার Load করা হয়েছে।"));
       }
       return replyText(api, event, message, box(reloadCommandFile(file) ? "✅ " + name + " Reload হয়েছে।" : "❌ ফাইলটি Load করা যায়নি।"));
-    }
-
-    const adminOnlyIntents = [
-      "CHECK_COMMANDS", "FIX_COMMANDS", "CREATE_COMMAND",
-      "INSTALL_REPLIED", "REPAIR_REPLIED_LINK", "DELETE_TEMP",
-      "UNLOAD_ALL", "RELOAD_ALL", "REMOVE_ADMIN", "GET_FILE_CODE", "EVENT_TOGGLE", "MAINTENANCE_ON", "MAINTENANCE_OFF", "UNLOAD_FILE", "LOAD_FILE"
-    ];
-
-    if (adminOnlyIntents.includes(parsed.intent) && !admin) {
-      return replyText(api, event, message, box("এই কাজগুলা শুধু আমার বসের (বট অ্যাডমিন) জন্য! তোর পারমিশন নাই, সাধারণ কথা বল। 😏"));
     }
 
     switch (parsed.intent) {
