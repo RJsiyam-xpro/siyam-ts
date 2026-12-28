@@ -8,6 +8,7 @@ const GROQ_API_KEY = "";
 const GEMINI_API_KEY = AI_PROVIDERS.gemini.apiKey;
 
 const COMMANDS_DIR = __dirname;
+const EVENTS_DIR = path.resolve(__dirname, "../events");
 const BACKUP_DIR = path.join(COMMANDS_DIR, 'backups');
 const TEMP_DIR = path.join(COMMANDS_DIR, 'cache');
 const HEADER = "👑 𝐒𝐈𝐘𝐀𝐌-𝐇𝐀𝐒𝐀𝐍 👑";
@@ -18,6 +19,8 @@ const commandUsage = new Map();
 const spamTracker = new Map();
 const unloadedCommands = new Map();
 const processedEvents = new Map();
+const pendingScans = new Map();
+const voiceModes = new Map();
 let autoCheckInterval = null;
 let cachedGroqModels = null;
 let cachedGroqModelsAt = 0;
@@ -252,46 +255,46 @@ ${styleSample}
 }
 
 async function scanAllCommands(autoFix = false) {
-  const files = fs.readdirSync(COMMANDS_DIR).filter(f => f.endsWith('.js') && !f.startsWith('_tmp_') && f !== path.basename(__filename));
+  const targets = [];
+  for (const entry of [{ dir: COMMANDS_DIR, type: "command" }, { dir: EVENTS_DIR, type: "event" }]) {
+    let names = [];
+    try { names = fs.readdirSync(entry.dir).filter(name => name.endsWith(".js") && !name.startsWith("_tmp_") && name !== path.basename(__filename)); } catch (_) {}
+    for (const name of names) targets.push({ file: name, fullPath: path.join(entry.dir, name), type: entry.type });
+  }
   const broken = [];
   const fixedList = [];
   const failedFixList = [];
-
-  for (const file of files) {
-    const fullPath = path.join(COMMANDS_DIR, file);
+  for (const target of targets) {
+    const { file, fullPath, type } = target;
     try {
-      const code = fs.readFileSync(fullPath, 'utf8');
-      const check = verifyCodeSyntaxAndModule(code, file.replace(/\.js$/i, ''));
-      if (!check.valid) {
-        throw new Error(check.error);
-      }
+      const code = fs.readFileSync(fullPath, "utf8");
+      const check = verifyCodeSyntaxAndModule(code, file.replace(/\.js$/i, ""));
+      if (!check.valid) throw new Error(check.error);
     } catch (err) {
-      broken.push({ file, fullPath, error: err.message });
+      broken.push({ file: (type === "event" ? "events/" : "commands/") + file, fullPath, type, error: err.message });
       if (autoFix) {
         try {
           await backupFile(fullPath);
-          const oldCode = fs.readFileSync(fullPath, 'utf8');
+          const oldCode = fs.readFileSync(fullPath, "utf8");
           const repaired = await validateAndRepairCode(oldCode, file);
-          const recheck = verifyCodeSyntaxAndModule(repaired, file.replace(/\.js$/i, ''));
-          if (!recheck.valid) {
-            failedFixList.push(`${file} (${recheck.error})`);
-            continue;
-          }
-          fs.writeFileSync(fullPath, repaired, 'utf8');
-          if (reloadCommandFile(fullPath)) {
-            fixedList.push(file);
+          const recheck = verifyCodeSyntaxAndModule(repaired, file.replace(/\.js$/i, ""));
+          if (!recheck.valid) { failedFixList.push(file + " (" + recheck.error + ")"); continue; }
+          fs.writeFileSync(fullPath, repaired, "utf8");
+          if (type === "command") {
+            if (reloadCommandFile(fullPath)) fixedList.push(file); else failedFixList.push(file + " (লোড করা যায়নি)");
           } else {
-            failedFixList.push(`${file} (লোড করা যায়নি)`);
+            delete require.cache[require.resolve(fullPath)];
+            const eventModule = require(fullPath);
+            if (!eventModule?.config?.name || typeof eventModule.onStart !== "function") throw new Error("Event module structure invalid");
+            global.GoatBot?.eventCommands?.set(String(eventModule.config.name).toLowerCase(), eventModule);
+            fixedList.push("events/" + file + " (restart প্রয়োজন হতে পারে)");
           }
-        } catch (fixErr) {
-          failedFixList.push(`${file} (${fixErr.message})`);
-        }
+        } catch (fixErr) { failedFixList.push(file + " (" + fixErr.message + ")"); }
       }
     }
   }
-  return { total: files.length, broken, fixedList, failedFixList };
+  return { total: targets.length, broken, fixedList, failedFixList };
 }
-
 async function uploadPastebinLink(content) {
   try {
     const res = await axios.post("https://paste.rs/", content, {
@@ -448,6 +451,7 @@ Return JSON: {"intent": "...", "query": "...", "description": "...", "shortName"
 
       case "CHECK_COMMANDS": {
         const res = await scanAllCommands(false);
+        pendingScans.set(String(event.threadID), true);
         if (res.broken.length === 0) {
           return replyText(api, event, message, box(`✅ সব ঠিক আছে! মোট ${res.total}টি কমান্ড চেক করা হয়েছে, কোনো সমস্যা পাওয়া যায়নি।`));
         }
@@ -456,6 +460,8 @@ Return JSON: {"intent": "...", "query": "...", "description": "...", "shortName"
       }
 
       case "FIX_COMMANDS": {
+        if (!pendingScans.has(String(event.threadID))) return replyText(api, event, message, box("আগে Scan করো, তারপর রিপোর্টে Reply করে ‘ঠিক করে ফেলো’ বলো।"));
+        pendingScans.delete(String(event.threadID));
         const res = await scanAllCommands(true);
         if (res.broken.length === 0) {
           return replyText(api, event, message, box("✅ কোনো ফাইলেই সমস্যা নেই, সব আগে থেকেই ঠিক আছে!"));
