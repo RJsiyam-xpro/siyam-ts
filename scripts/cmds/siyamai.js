@@ -22,6 +22,8 @@ const unloadedCommands = new Map();
 const processedEvents = new Map();
 const pendingScans = new Map();
 const voiceModes = new Map();
+const eventLocks = new Map();
+let maintenanceMode = false;
 let autoCheckInterval = null;
 let cachedGroqModels = null;
 let cachedGroqModelsAt = 0;
@@ -308,9 +310,59 @@ async function fetchLiveWeather(query) {
   return null;
 }
 
+function patchSiyamEvents() {
+  const registry = global.GoatBot?.eventCommands;
+  if (!registry) return;
+  for (const [key, mod] of registry.entries()) {
+    if (!mod || typeof mod.onStart !== "function" || mod.__siyamaiEventWrapped) continue;
+    const original = mod.onStart;
+    mod.onStart = async function (context) {
+      const name = String(mod.config?.name || key).toLowerCase();
+      const candidates = name.includes("welcome") ? ["welcome", "botwelcome"] : name.includes("leave") ? ["leave"] : [];
+      const threadID = String(context?.event?.threadID || "");
+      for (const candidate of candidates) {
+        const flagKey = threadID + ":" + candidate;
+        const flag = eventLocks.get(flagKey);
+        if (flag && (!flag.until || flag.until > Date.now())) return;
+        if (flag && flag.until && flag.until <= Date.now()) eventLocks.delete(flagKey);
+      }
+      return original.apply(this, arguments);
+    };
+    mod.__siyamaiEventWrapped = true;
+  }
+}
+
+function patchSiyamCommands() {
+  const registry = getCommandRegistry();
+  for (const [key, mod] of registry.entries()) {
+    if (!mod || mod.__siyamaiMaintenanceWrapped) continue;
+    const name = String(mod.config?.name || key).toLowerCase();
+    for (const hook of ["onStart", "onChat", "onReply", "onFirstChat", "onReaction", "onAnyEvent"]) {
+      if (typeof mod[hook] !== "function") continue;
+      const original = mod[hook];
+      mod[hook] = async function (context) {
+        if (maintenanceMode && name !== "siyamai") {
+          if (hook === "onStart" && context?.message?.reply) return context.message.reply(box("🔧 Maintenance Mode চালু। আপাতত শুধু SIYAMAI কাজ করছে।"));
+          return;
+        }
+        return original.apply(this, arguments);
+      };
+    }
+    mod.__siyamaiMaintenanceWrapped = true;
+  }
+}
+
 function startAutoCheck() {
   if (autoCheckInterval) clearInterval(autoCheckInterval);
-  autoCheckInterval = null;
+  autoCheckInterval = setInterval(() => {
+    patchSiyamCommands();
+    patchSiyamEvents();
+  }, 5000);
+  autoCheckInterval.unref?.();
+  setTimeout(() => {
+    patchSiyamCommands();
+    patchSiyamEvents();
+  }, 1500).unref?.();
 }
 
 async function replyText(api, event, message, text) {
@@ -396,6 +448,11 @@ Possible intents:
 17. "VOICE_ON": enable spoken replies for this user in this thread.
 18. "VOICE_OFF": disable spoken replies.
 Translate Bangla descriptions into English keywords when searching commands.
+19. "EVENT_TOGGLE": enable or disable a named event for this group, optionally for a duration.
+20. "MAINTENANCE_ON": stop all commands except SIYAMAI.
+21. "MAINTENANCE_OFF": restore normal command operation.
+22. "UNLOAD_FILE": unload one named command.
+23. "LOAD_FILE": load one named command.
 1. "CHECK_COMMANDS": User wants to scan/check command files for errors.
 2. "FIX_COMMANDS": User wants to fix broken command files automatically.
 3. "SEARCH_COMMANDS": User wants to search/count commands starting with a letter or keyword (extract "query").
@@ -430,10 +487,52 @@ Return JSON: {"intent": "...", "query": "...", "description": "...", "shortName"
     if (parsed.intent === "VOICE_ON") { voiceModes.add(String(event.threadID) + ":" + String(senderID)); return replyText(api, event, message, box("🎙️ Voice Mode চালু হয়েছে।")); }
     if (parsed.intent === "VOICE_OFF") { voiceModes.delete(String(event.threadID) + ":" + String(senderID)); return replyText(api, event, message, box("🔇 Voice Mode বন্ধ হয়েছে।")); }
 
+    if (parsed.intent === "EVENT_TOGGLE") {
+      const eventName = String(parsed.eventName || (/leave|বিদায়/i.test(promptText) ? "leave" : "welcome")).toLowerCase();
+      const enabled = Boolean(parsed.enabled);
+      const flagKey = String(event.threadID) + ":" + eventName;
+      if (enabled) eventLocks.delete(flagKey);
+      else {
+        const durationMatch = promptText.match(/(\d+)\s*(মিনিট|minute|min|ঘণ্টা|hour)/i);
+        const amount = durationMatch ? Number(durationMatch[1]) : 0;
+        const unit = durationMatch?.[2] || "";
+        const duration = amount ? amount * (/ঘণ্টা|hour/i.test(unit) ? 3600000 : 60000) : 0;
+        eventLocks.set(flagKey, { until: duration ? Date.now() + duration : 0 });
+        if (duration) setTimeout(() => eventLocks.delete(flagKey), duration + 500).unref?.();
+      }
+      patchSiyamEvents();
+      return replyText(api, event, message, box((enabled ? "✅ " : "⏸️ ") + eventName + " Event এই গ্রুপে " + (enabled ? "চালু" : "বন্ধ") + " করা হয়েছে।"));
+    }
+    if (parsed.intent === "MAINTENANCE_ON" || parsed.intent === "MAINTENANCE_OFF") {
+      maintenanceMode = parsed.intent === "MAINTENANCE_ON";
+      patchSiyamCommands();
+      return replyText(api, event, message, box(maintenanceMode ? "🔧 Maintenance Mode চালু। শুধু SIYAMAI কাজ করবে।" : "✅ Maintenance Mode বন্ধ। সব Command আবার চালু।"));
+    }
+    if (parsed.intent === "UNLOAD_FILE") {
+      const name = String(parsed.target || "").replace(/\.js$/i, "").replace(/[^a-zA-Z0-9_-]/g, "").toLowerCase();
+      const command = getCommandRegistry().get(name);
+      if (!command) return replyText(api, event, message, box("কমান্ডটি পাওয়া যায়নি: " + name));
+      unloadedCommands.set(name, command);
+      getCommandRegistry().delete(name);
+      global.GoatBot.onChat = global.GoatBot.onChat.filter(item => item !== name);
+      return replyText(api, event, message, box("⏸️ " + name + " Runtime থেকে Unload হয়েছে। ফাইল অক্ষত আছে।"));
+    }
+    if (parsed.intent === "LOAD_FILE") {
+      const name = String(parsed.target || "").replace(/\.js$/i, "").replace(/[^a-zA-Z0-9_-]/g, "").toLowerCase();
+      const file = path.join(COMMANDS_DIR, name + ".js");
+      if (!fs.existsSync(file)) return replyText(api, event, message, box("ফাইল পাওয়া যায়নি: " + name + ".js"));
+      if (unloadedCommands.has(name)) {
+        getCommandRegistry().set(name, unloadedCommands.get(name));
+        unloadedCommands.delete(name);
+        return replyText(api, event, message, box("✅ " + name + " আবার Load করা হয়েছে।"));
+      }
+      return replyText(api, event, message, box(reloadCommandFile(file) ? "✅ " + name + " Reload হয়েছে।" : "❌ ফাইলটি Load করা যায়নি।"));
+    }
+
     const adminOnlyIntents = [
       "CHECK_COMMANDS", "FIX_COMMANDS", "CREATE_COMMAND",
       "INSTALL_REPLIED", "REPAIR_REPLIED_LINK", "DELETE_TEMP",
-      "UNLOAD_ALL", "RELOAD_ALL", "REMOVE_ADMIN", "GET_FILE_CODE"
+      "UNLOAD_ALL", "RELOAD_ALL", "REMOVE_ADMIN", "GET_FILE_CODE", "EVENT_TOGGLE", "MAINTENANCE_ON", "MAINTENANCE_OFF", "UNLOAD_FILE", "LOAD_FILE"
     ];
 
     if (adminOnlyIntents.includes(parsed.intent) && !admin) {
@@ -511,9 +610,8 @@ ${styleSample}
         let code = await callAI([{ role: "system", content: genPrompt }]);
         code = code.replace(/^```(?:javascript|js)?\n?/i, '').replace(/```$/i, '').trim();
         let check = verifyCodeSyntaxAndModule(code, shortName);
-        if (!check.valid) {
-          code = await validateAndRepairCode(code, `${shortName}.js`);
-          check = verifyCodeSyntaxAndModule(code, shortName);
+        if (!check.valid || check.mod?.config?.author !== "𝐒𝐈𝐘𝐀𝐌-𝐇𝐀𝐒𝐀𝐍" || !/^\\d+\\.\\d+\\.\\d+/.test(String(check.mod?.config?.version || ""))) {
+          return replyText(api, event, message, box(`❌ কমান্ড "${shortName}.js" তৈরি করা সম্ভব হয়নি। Name/Version/Owner যাচাই ব্যর্থ: ${check.error || "metadata missing"}`));
         }
         if (!check.valid || check.mod?.config?.author !== "𝐒𝐈𝐘𝐀𝐌-𝐇𝐀𝐒𝐀𝐍" || !/^\d+\.\d+\.\d+/.test(String(check.mod?.config?.version || ""))) {
           return replyText(api, event, message, box(`❌ কমান্ড "${shortName}.js" তৈরি করা সম্ভব হয়নি। Name/Version/Owner যাচাই ব্যর্থ: ${check.error || "metadata missing"}`));
