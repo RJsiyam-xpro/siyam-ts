@@ -253,7 +253,10 @@ async function callAI(messages, isJson = false) {
         throw new Error("Empty provider response");
       } catch (error) {
         const status = Number(error.response?.status) || 0;
-        errors.push({ name, status, code: error.code || "" });
+        const responseData = error.response?.data;
+        const rawDetail = responseData?.error?.message || responseData?.message || responseData?.error?.type || (typeof responseData === "string" ? responseData : "");
+        const detail = String(rawDetail || "").replace(/Bearer\\s+[^\\s,"]+/gi, "Bearer [redacted]").replace(/key=[^&\\s]+/gi, "key=[redacted]").slice(0, 180);
+        errors.push({ name, status, code: error.code || "", detail });
         // Authentication and billing errors apply to the whole provider, not just one model.
         if (status === 401 || status === 402 || status === 403) break;
       }
@@ -273,7 +276,7 @@ async function callAI(messages, isJson = false) {
             : item.status
               ? "API request ব্যর্থ (HTTP " + item.status + ")"
               : "Network/timeout সমস্যা";
-    reasons.set(item.name, reason);
+    reasons.set(item.name, item.detail ? reason + " (" + item.detail + ")" : reason);
   }
   throw new Error("AI Provider সমস্যা: " + Array.from(reasons, ([name, reason]) => (providerLabels[name] || name) + " — " + reason).join("; ") + ". Hosting Environment-এর Key, Billing ও Model Access যাচাই করো।");
 }
