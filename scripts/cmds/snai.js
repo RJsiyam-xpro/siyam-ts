@@ -9,8 +9,8 @@ const AI_PROVIDERS = {
   gemini: {
     label: "Google Gemini",
     apiKey: env.SIYAMAI_GEMINI_API_KEY || env.GEMINI_API_KEY || "",
-    model: env.SIYAMAI_GEMINI_MODEL || "gemini-3.5-flash-lite",
-    fallbackModels: ["gemini-3.8-flash"],
+    model: env.SIYAMAI_GEMINI_MODEL || "gemini-3.8-flash",
+    fallbackModels: ["gemini-3.5-flash-lite"],
     ttsModel: env.SIYAMAI_GEMINI_TTS_MODEL || "gemini-2.5-flash-preview-tts",
     endpoint: "https://generativelanguage.googleapis.com/v1beta/models/"
   },
@@ -23,8 +23,8 @@ const AI_PROVIDERS = {
   sambanova: {
     label: "SambaNova",
     apiKey: env.SIYAMAI_SAMBANOVA_API_KEY || env.SAMBANOVA_API_KEY || "",
-    model: env.SIYAMAI_SAMBANOVA_MODEL || "Meta-Llama-3.3-70B-Instruct",
-    fallbackModels: ["gpt-oss-120b"],
+    model: env.SIYAMAI_SAMBANOVA_MODEL || "gpt-oss-120b",
+    fallbackModels: ["MiniMax-M3.1-Flash"],
     endpoint: "https://api.sambanova.ai/v1/chat/completions"
   },
   cohere: {
