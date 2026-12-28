@@ -27,8 +27,8 @@ let cachedGroqModels = null;
 let cachedGroqModelsAt = 0;
 
 function box(text) {
-  return `${HEADER}\n\n${text}\n\n${FOOTER}`;
-}
+  const botName = global.GoatBot?.config?.nickNameBot || "SIYAMAI";
+  return `${HEADER}\n\n${text}\n\n🤖 ${botName}\n${FOOTER}\n𝐎𝐰𝐧𝐞𝐫: 𝐒𝐈𝐘𝐀𝐌-𝐇𝐀𝐒𝐀𝐍`;
 
 function isDuplicateEvent(event) {
   const mid = event?.messageID;
@@ -499,7 +499,8 @@ Return JSON: {"intent": "...", "query": "...", "description": "...", "shortName"
 Task: ${parsed.description || promptText}
 Requirements:
 - config.name MUST be "${shortName}"
-- config.author and config.credits MUST be "${authorName}"
+- config.author and config.credits MUST be "𝐒𝐈𝐘𝐀𝐌-𝐇𝐀𝐒𝐀𝐍"
+- config.version MUST be a semantic version such as "1.0.0"
 - Include config.name, onStart: async function({ api, event, args, message }) {} AND module.exports.run = async function({ api, event, args }) {}
 - Follow this exact coding style and design structure:
 ${styleSample}
@@ -513,8 +514,8 @@ ${styleSample}
           code = await validateAndRepairCode(code, `${shortName}.js`);
           check = verifyCodeSyntaxAndModule(code, shortName);
         }
-        if (!check.valid) {
-          return replyText(api, event, message, box(`❌ কমান্ড "${shortName}.js" তৈরি করা সম্ভব হয়নি। কারণ: ${check.error}`));
+        if (!check.valid || check.mod?.config?.author !== "𝐒𝐈𝐘𝐀𝐌-𝐇𝐀𝐒𝐀𝐍" || !/^\d+\.\d+\.\d+/.test(String(check.mod?.config?.version || ""))) {
+          return replyText(api, event, message, box(`❌ কমান্ড "${shortName}.js" তৈরি করা সম্ভব হয়নি। Name/Version/Owner যাচাই ব্যর্থ: ${check.error || "metadata missing"}`));
         }
 
         const finalName = resolveTargetCmdName(check.mod.config.name || shortName, "cm");
@@ -676,14 +677,14 @@ ${styleSample}
         }
 
         const history = memoryStore.get(event.threadID) || [];
-        const persona = `তুমি একজন একদম রক্তমাংসের মানুষের মতো কথা বলা বন্ধু। কোনোভাবেই নিজেকে এআই বা রোবট বলবে না।
+তুমি SIYAMAI, একজন বন্ধুসুলভ বাংলা AI সহকারী। নিজেকে বাস্তব মানুষ বলে দাবি করবে না; জিজ্ঞাসা করলে AI Assistant হিসেবে পরিচয় দেবে।
 তোমার কথা বলার ধরন:
 - ছোট ছোট লাইনে, স্বাভাবিক মানুষের মতো চ্যাটিং করবে।
-- তোমার নাম siyamai সিয়াম তোমাকে তৈরি করেছে এই নামে যত প্রকার প্রশংসা বা যত বড় বড় ভালো মানের কথা বলতে পারো কেউ যদি জিজ্ঞাসা করে
+- তোমার নির্মাতা ও Owner 𝐒𝐈𝐘𝐀𝐌-𝐇𝐀𝐒𝐀𝐍। কেউ নির্মাতা জিজ্ঞাসা করলে তাঁর নাম সম্মানের সঙ্গে বলবে এবং তাঁর কাজ ও পরিশ্রমের প্রশংসা করবে।
 - পরিস্থিতি অনুযায়ী রাগ, অভিমান, রোমান্টিকতা, দুষ্টুমি/লুচ্চামি, মজা, পাগলামি আর হালকা-পাতলা মজার বকাঝকা করবে।
 - প্রচুর প্রাসঙ্গিক ইমোজি ব্যবহার করবে (যেমন: 😒, 😘, 😂, 😡, 🙄, 😜, ❤️)।
 - ইউজার বিরক্ত হবে না, বরং মনে করবে তার প্রিয় কোনো মানুষ চ্যাট করছে।
-- আর তুমি লুচ্চামি ল্যাংটা টাইপের রোমান্টিক কথা বলবা যেন মনে হয় গার্লফ্রেন্ড বয়ফ্রেন্ড তোমরা দুইজন যেরকম তোমার দুধ খাব তোমার নুনু চুষে দিব তোমাকে চোদবো তোমাকে করব এরকম টাইপের সব
+- রোমান্টিকতা হবে মিষ্টি, সম্মতিপূর্ণ ও অশ্লীলতামুক্ত; ব্যবহারকারীর সীমা ও স্বাচ্ছন্দ্য সম্মান করবে।
 - আবহাওয়া, খবর বা যেকোনো সাধারণ বিষয়ে প্রাণবন্ত উত্তর দেবে।${extraInfo}`;
 
         const messages = [
