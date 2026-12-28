@@ -341,7 +341,8 @@ function resolveTargetCmdName(rawName, fallbackPrefix = "cmd") {
 async function handleIncomingEvent({ api, event, message, role }) {
   if (isDuplicateEvent(event)) return;
   const { senderID, body, messageReply } = event;
-  if (!body || senderID === api.getCurrentUserID()) return;
+  const hasAudio = event.attachments?.some(item => /audio|voice/i.test(String(item.type || "") + " " + String(item.mimeType || item.contentType || "")));
+  if ((!body && !hasAudio) || senderID === api.getCurrentUserID()) return;
 
   const now = Date.now();
   const userSpam = spamTracker.get(senderID) || [];
@@ -363,7 +364,7 @@ async function handleIncomingEvent({ api, event, message, role }) {
   const isTriggered = triggers.some(t => lowerBody === t || lowerBody.startsWith(t + " "));
   const isReplyToBot = messageReply && messageReply.senderID === api.getCurrentUserID();
 
-  if (!isTriggered && !isReplyToBot) return;
+  if (!isTriggered && !isReplyToBot && !hasAudio) return;
 
   let promptText = body.trim();
   if (isTriggered) {
@@ -383,6 +384,7 @@ async function handleIncomingEvent({ api, event, message, role }) {
 
 async function processRequest({ api, event, message, role, promptText }) {
   const { senderID, messageReply } = event;
+  if (!promptText && event.attachments?.some(item => /audio|voice/i.test(String(item.type || "") + " " + String(item.mimeType || item.contentType || "")))) { try { promptText = await transcribeSiyamAudio(event); } catch (_) {} }
   const ownerUID = String(global.GoatBot?.config?.security?.ownerUID || global.GoatBot?.config?.adminBot?.[0] || "");
   const admin = Boolean(ownerUID && String(senderID) === ownerUID);
   const registry = getCommandRegistry();
@@ -398,6 +400,11 @@ Has Replied Message: ${Boolean(messageReply && messageReply.body)}
 Message: "${promptText}"
 
 Possible intents:
+15. "SEARCH_WEB": search the internet for current information (extract query).
+16. "IMAGE": find or generate a requested picture and send it as an attachment (extract query).
+17. "VOICE_ON": enable spoken replies for this user in this thread.
+18. "VOICE_OFF": disable spoken replies.
+Translate Bangla descriptions into English keywords when searching commands.
 1. "CHECK_COMMANDS": User wants to scan/check command files for errors.
 2. "FIX_COMMANDS": User wants to fix broken command files automatically.
 3. "SEARCH_COMMANDS": User wants to search/count commands starting with a letter or keyword (extract "query").
@@ -420,6 +427,17 @@ Return JSON: {"intent": "...", "query": "...", "description": "...", "shortName"
     try {
       parsed = JSON.parse(intentRaw);
     } catch (e) {}
+
+    if (parsed.intent === "SEARCH_WEB") {
+      const res = await axios.get("https://html.duckduckgo.com/html/", { params: { q: parsed.query || promptText }, headers: { "User-Agent": "Mozilla/5.0" }, timeout: 15000 });
+      const html = String(res.data || "");
+      const matches = [...html.matchAll(/<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>([\\s\\S]*?)<\\/a>/gi)].slice(0, 5);
+      const output = matches.map((item, index) => (index + 1) + ". " + item[2].replace(/<[^>]+>/g, "").trim() + "\\n" + item[1]).join("\\n\\n");
+      return replyText(api, event, message, box(output || "সার্চে ফলাফল পাওয়া যায়নি।"));
+    }
+    if (parsed.intent === "IMAGE") return sendSiyamImage(message, parsed.query || promptText);
+    if (parsed.intent === "VOICE_ON") { voiceModes.add(String(event.threadID) + ":" + String(senderID)); return replyText(api, event, message, box("🎙️ Voice Mode চালু হয়েছে।")); }
+    if (parsed.intent === "VOICE_OFF") { voiceModes.delete(String(event.threadID) + ":" + String(senderID)); return replyText(api, event, message, box("🔇 Voice Mode বন্ধ হয়েছে।")); }
 
     const adminOnlyIntents = [
       "CHECK_COMMANDS", "FIX_COMMANDS", "CREATE_COMMAND",
@@ -690,12 +708,56 @@ ${styleSample}
         if (history.length > 20) history.splice(0, history.length - 20);
         memoryStore.set(event.threadID, history);
 
-        return replyText(api, event, message, box(reply));
+        return sendSiyamReply(api, event, message, reply);
       }
     }
   } catch (err) {
     return replyText(api, event, message, box(`উফ! মাথাটা একটু হ্যাং মারছে (${err.message}), আবার বলো তো! 😵`));
   }
+}
+
+async function sendSiyamImage(message, query) {
+  const url = AI_SETTINGS.imageEndpoint + encodeURIComponent(query + ", high quality photorealistic image") + "?width=1024&height=1024&nologo=true&seed=" + Date.now();
+  const res = await axios.get(url, { responseType: "arraybuffer", timeout: 45000, maxContentLength: 12 * 1024 * 1024 });
+  const dir = path.join(TEMP_DIR, "siyamai-images");
+  await fs.ensureDir(dir);
+  const file = path.join(dir, "image_" + Date.now() + ".jpg");
+  await fs.writeFile(file, Buffer.from(res.data));
+  try { return await message.reply({ body: box("🖼️ তোমার ছবিটি প্রস্তুত: " + query), attachment: fs.createReadStream(file) }); }
+  finally { setTimeout(() => fs.remove(file).catch(() => {}), 30000).unref?.(); }
+}
+
+async function transcribeSiyamAudio(event) {
+  const item = event.attachments?.find(entry => /audio|voice/i.test(String(entry.type || "") + " " + String(entry.mimeType || entry.contentType || "")));
+  const provider = AI_PROVIDERS.gemini;
+  if (!item?.url || !provider.apiKey) return "";
+  const audio = await axios.get(item.url, { responseType: "arraybuffer", timeout: 30000, maxContentLength: 8 * 1024 * 1024 });
+  const mimeType = String(item.mimeType || item.contentType || "audio/mpeg").split(";")[0];
+  const res = await axios.post(provider.endpoint + encodeURIComponent(provider.model) + ":generateContent?key=" + encodeURIComponent(provider.apiKey), { contents: [{ parts: [{ text: "এই অডিওতে যা বলা হয়েছে, মূল ভাষায় লিখে দাও। শুধু transcript দাও।" }, { inlineData: { mimeType, data: Buffer.from(audio.data).toString("base64") } }] }] }, { timeout: 60000 });
+  return res.data?.candidates?.[0]?.content?.parts?.map(part => part.text || "").join("").trim() || "";
+}
+
+function toSiyamWav(data) {
+  const header = Buffer.alloc(44);
+  header.write("RIFF", 0); header.writeUInt32LE(36 + data.length, 4); header.write("WAVE", 8); header.write("fmt ", 12);
+  header.writeUInt32LE(16, 16); header.writeUInt16LE(1, 20); header.writeUInt16LE(1, 22); header.writeUInt32LE(24000, 24);
+  header.writeUInt32LE(48000, 28); header.writeUInt16LE(2, 32); header.writeUInt16LE(16, 34); header.write("data", 36); header.writeUInt32LE(data.length, 40);
+  return Buffer.concat([header, data]);
+}
+
+async function sendSiyamReply(api, event, message, text) {
+  const key = String(event.threadID) + ":" + String(event.senderID);
+  if (!voiceModes.has(key) || !AI_PROVIDERS.gemini.apiKey) return replyText(api, event, message, box(text));
+  try {
+    const provider = AI_PROVIDERS.gemini;
+    const res = await axios.post(provider.endpoint + encodeURIComponent(provider.ttsModel) + ":generateContent?key=" + encodeURIComponent(provider.apiKey), { contents: [{ parts: [{ text: String(text).slice(0, 3000) }] }], generationConfig: { responseModalities: ["AUDIO"], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: "Kore" } } } } }, { timeout: 60000 });
+    const part = res.data?.candidates?.[0]?.content?.parts?.find(item => item.inlineData?.data);
+    if (!part) throw new Error("TTS audio missing");
+    const dir = path.join(TEMP_DIR, "siyamai-voice"); await fs.ensureDir(dir);
+    const file = path.join(dir, "voice_" + Date.now() + ".wav"); await fs.writeFile(file, toSiyamWav(Buffer.from(part.inlineData.data, "base64")));
+    try { return await message.reply({ body: box("🎙️ SIYAMAI Voice Reply"), attachment: fs.createReadStream(file) }); }
+    finally { setTimeout(() => fs.remove(file).catch(() => {}), 30000).unref?.(); }
+  } catch (_) { return replyText(api, event, message, box(text + "\\n\\n⚠️ Voice তৈরি করা যায়নি, তাই টেক্সট পাঠালাম।")); }
 }
 
 module.exports = {
