@@ -1,6 +1,7 @@
 const fs = require('fs-extra');
 const path = require('path');
 const axios = require('axios');
+const vm = require('vm');
 
 const providerConfig = require("../events/siyamai.config.js");
 const { providers: AI_PROVIDERS, settings: AI_SETTINGS } = providerConfig;
@@ -172,35 +173,24 @@ function isBotAdmin(senderID, role = 0) {
 }
 
 function verifyCodeSyntaxAndModule(code, tempHint = "verify") {
-  new Function(code);
-  fs.ensureDirSync(TEMP_DIR);
-  const tempFile = path.join(TEMP_DIR, `_tmp_${tempHint}_${Date.now()}.js`);
   try {
-    fs.writeFileSync(tempFile, code, 'utf8');
-    delete require.cache[require.resolve(tempFile)];
-    const mod = require(tempFile);
-    delete require.cache[require.resolve(tempFile)];
-    fs.removeSync(tempFile);
-    const hasEntry =
-      typeof mod?.onStart === 'function' ||
-      typeof mod?.run === 'function' ||
-      typeof mod?.onChat === 'function' ||
-      typeof mod?.handleEvent === 'function';
-    if (!mod || !mod.config || !mod.config.name || !hasEntry) {
-      return { valid: false, error: "config.name অথবা onStart/run ফাংশন অনুপস্থিত।" };
-    }
-    return { valid: true, mod };
+    if (/child_process|eval\s*\(|new\s+Function|execSync|spawnSync|process\.exit/.test(code)) return { valid: false, error: "নিরাপত্তার কারণে shell/eval/process.exit-যুক্ত কোড গ্রহণ করা হয়নি।" };
+    new vm.Script(code, { filename: tempHint + ".js" });
+    if (!/module\.exports\s*=|exports\./.test(code)) return { valid: false, error: "module.exports পাওয়া যায়নি।" };
+    const name = code.match(/name\s*:\s*"([^"]+)"/)?.[1];
+    const version = code.match(/version\s*:\s*"([^"]+)"/)?.[1] || "";
+    const author = code.match(/author\s*:\s*"([^"]+)"/)?.[1] || "";
+    const hasEntry = /onStart\s*:|run\s*:|onChat\s*:|handleEvent\s*:/.test(code);
+    if (!name || !hasEntry) return { valid: false, error: "config.name অথবা onStart/run ফাংশন অনুপস্থিত।" };
+    return { valid: true, mod: { config: { name, version, author } } };
   } catch (err) {
-    try {
-      delete require.cache[require.resolve(tempFile)];
-      fs.removeSync(tempFile);
-    } catch (e) {}
     return { valid: false, error: err.message };
   }
 }
-
 function reloadCommandFile(filePath) {
   try {
+    const candidate = fs.readFileSync(filePath, "utf8");
+    if (/child_process|eval\s*\(|new\s+Function|execSync|spawnSync|process\.exit/.test(candidate)) return false;
     if (!fs.existsSync(filePath)) return false;
     delete require.cache[require.resolve(filePath)];
     const cmd = require(filePath);
