@@ -202,7 +202,7 @@ function registerEventModule(eventModule, filePath) {
 
 const configObject = {
   name: "snai",
-  aliases: ["nai"],
+  aliases: ["nai", "siyamai"],
   version: "4.0.0",
   author: "𝐒𝐈𝐘𝐀𝐌-𝐇𝐀𝐒𝐀𝐍",
   credits: "𝐒𝐈𝐘𝐀𝐌-𝐇𝐀𝐒𝐀𝐍",
@@ -490,7 +490,7 @@ function patchSiyamCommands() {
       if (typeof mod[hook] !== "function") continue;
       const original = mod[hook];
       mod[hook] = async function (context) {
-        if (maintenanceMode && name !== "siyamai") {
+        if (maintenanceMode && name !== "siyamai" && name !== configObject.name) {
           if (hook === "onStart" && context?.message?.reply) return context.message.reply(box("🔧 Maintenance Mode চালু। আপাতত শুধু SIYAMAI কাজ করছে।"));
           return;
         }
@@ -553,7 +553,7 @@ async function handleIncomingEvent({ api, event, message, role }) {
     commandUsage.set(cmdName, (commandUsage.get(cmdName) || 0) + 1);
   }
 
-  const triggers = ["siyamai", "sai"];
+  const triggers = Array.from(new Set(["siyamai", "sai", configObject.name, ...(configObject.aliases || [])].map(item => String(item).toLowerCase())));
   const lowerBody = String(body || "").trim().toLowerCase();
   const isTriggered = triggers.some(t => lowerBody === t || lowerBody.startsWith(t + " "));
   const isReplyToBot = messageReply && messageReply.senderID === api.getCurrentUserID();
