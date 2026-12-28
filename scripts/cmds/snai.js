@@ -1043,7 +1043,6 @@ module.exports = {
     startAutoCheck();
   },
   onStart: async function ({ api, event, args, message, role }) {
-    if (isDuplicateEvent(event)) return;
     const promptText = (args && args.length ? args.join(" ") : "").trim() || "হ্যালো";
     return processRequest({ api, event, message, role, promptText });
   },
@@ -1057,7 +1056,6 @@ module.exports = {
     return processRequest({ api, event, message, role, promptText: body.trim() });
   },
   run: async function ({ api, event, args }) {
-    if (isDuplicateEvent(event)) return;
     const promptText = (args && args.length ? args.join(" ") : "").trim() || "হ্যালো";
     return processRequest({ api, event, promptText });
   },
