@@ -469,10 +469,19 @@ function resolveTargetCmdName(rawName, fallbackPrefix = "cmd") {
 }
 
 async function handleIncomingEvent({ api, event, message, role }) {
-  if (isDuplicateEvent(event)) return;
   const { senderID, body, messageReply } = event;
+  const bodyText = typeof body === "string" ? body : "";
   const hasAudio = event.attachments?.some(item => /audio|voice/i.test(String(item.type || "") + " " + String(item.mimeType || item.contentType || "")));
-  if ((!body && !hasAudio) || senderID === api.getCurrentUserID()) return;
+  if ((!bodyText && !hasAudio) || senderID === api.getCurrentUserID()) return;
+
+  const triggers = ["siyamai", "sai"];
+  const lowerBody = bodyText.trim().toLowerCase();
+  const isTriggered = triggers.some(t => lowerBody === t || lowerBody.startsWith(t + " "));
+  const isReplyToBot = messageReply && messageReply.senderID === api.getCurrentUserID();
+
+  // Ignore unrelated chat messages before marking IDs, so command dispatch is not blocked.
+  if (!isTriggered && !isReplyToBot && !hasAudio) return;
+  if (isDuplicateEvent(event)) return;
 
   const now = Date.now();
   const userSpam = spamTracker.get(senderID) || [];
@@ -484,19 +493,12 @@ async function handleIncomingEvent({ api, event, message, role }) {
   }
 
   const prefix = global.GoatBot?.config?.prefix || global.config?.PREFIX || "/";
-  if (body.startsWith(prefix)) {
-    const cmdName = body.slice(prefix.length).trim().split(/\s+/)[0].toLowerCase();
+  if (bodyText.startsWith(prefix)) {
+    const cmdName = bodyText.slice(prefix.length).trim().split(/\s+/)[0].toLowerCase();
     commandUsage.set(cmdName, (commandUsage.get(cmdName) || 0) + 1);
   }
 
-  const triggers = ["siyamai", "sai"];
-  const lowerBody = body.trim().toLowerCase();
-  const isTriggered = triggers.some(t => lowerBody === t || lowerBody.startsWith(t + " "));
-  const isReplyToBot = messageReply && messageReply.senderID === api.getCurrentUserID();
-
-  if (!isTriggered && !isReplyToBot && !hasAudio) return;
-
-  let promptText = body.trim();
+  let promptText = bodyText.trim();
   if (isTriggered) {
     for (const t of triggers) {
       if (lowerBody === t) {
