@@ -258,7 +258,7 @@ async function callAI(messages, isJson = false) {
         const status = Number(error.response?.status) || 0;
         const responseData = error.response?.data;
         const rawDetail = responseData?.error?.message || responseData?.message || responseData?.error?.type || (typeof responseData === "string" ? responseData : "");
-        const detail = String(rawDetail || "").replace(/Bearer\\s+[^\\s,"]+/gi, "Bearer [redacted]").replace(/key=[^&\\s]+/gi, "key=[redacted]").slice(0, 180);
+        const detail = String(rawDetail || "").replace(/Bearer\s+[^\s,"]+/gi, "Bearer [redacted]").replace(/key=[^&\s]+/gi, "key=[redacted]").slice(0, 180);
         errors.push({ name, status, code: error.code || "", detail });
         // Authentication and billing errors apply to the whole provider, not just one model.
         if (status === 401 || status === 402 || status === 403) break;
