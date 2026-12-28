@@ -55,6 +55,87 @@ function getCommandRegistry() {
   return new Map();
 }
 
+function getModuleLoadContext() {
+  const db = global.db || {};
+  return {
+    api: global.GoatBot?.fcaApi || global.GoatBot?.api,
+    threadModel: db.threadModel,
+    userModel: db.userModel,
+    dashBoardModel: db.dashboardModel,
+    globalModel: db.globalModel,
+    threadsData: db.threadsData,
+    usersData: db.usersData,
+    dashBoardData: db.dashBoardData,
+    globalData: db.globalData
+  };
+}
+
+function removeCommandHooks(name, command) {
+  const goat = global.GoatBot;
+  if (!goat) return;
+  for (const alias of command?.config?.aliases || []) {
+    const key = String(alias).toLowerCase();
+    if (goat.aliases?.get(key) === name) goat.aliases.delete(key);
+  }
+  if (Array.isArray(goat.onChat)) goat.onChat = goat.onChat.filter(item => String(item).toLowerCase() !== name);
+  if (Array.isArray(goat.onFirstChat)) goat.onFirstChat = goat.onFirstChat.filter(item => String(item.commandName).toLowerCase() !== name);
+  if (Array.isArray(goat.onEvent)) goat.onEvent = goat.onEvent.filter(item => String(item).toLowerCase() !== name);
+  if (Array.isArray(goat.onAnyEvent)) goat.onAnyEvent = goat.onAnyEvent.filter(item => String(item).toLowerCase() !== name);
+}
+
+function registerCommandModule(command, filePath) {
+  const goat = global.GoatBot;
+  const registry = getCommandRegistry();
+  const name = String(command?.config?.name || "").toLowerCase();
+  if (!name || !command.config.category || typeof command.onStart !== "function") return false;
+  const previous = registry.get(name);
+  if (previous) removeCommandHooks(name, previous);
+  command.location = filePath;
+  registry.set(name, command);
+  if (goat?.aliases && command.config.aliases) {
+    for (const alias of command.config.aliases) goat.aliases.set(String(alias).toLowerCase(), name);
+  }
+  if (goat) {
+    if (typeof command.onChat === "function" && !goat.onChat.includes(name)) goat.onChat.push(name);
+    if (typeof command.onFirstChat === "function" && !goat.onFirstChat.some(item => String(item.commandName).toLowerCase() === name)) goat.onFirstChat.push({ commandName: name, threadIDsChattedFirstTime: [] });
+    if (typeof command.onEvent === "function" && !goat.onEvent.includes(name)) goat.onEvent.push(name);
+    if (typeof command.onAnyEvent === "function" && !goat.onAnyEvent.includes(name)) goat.onAnyEvent.push(name);
+  }
+  if (typeof command.onLoad === "function") {
+    try {
+      const result = command.onLoad(getModuleLoadContext());
+      if (result && typeof result.catch === "function") result.catch(() => {});
+    } catch (_) {}
+  }
+  return true;
+}
+
+function removeEventHooks(name) {
+  const goat = global.GoatBot;
+  if (!goat) return;
+  if (Array.isArray(goat.onEvent)) goat.onEvent = goat.onEvent.filter(item => String(item).toLowerCase() !== name);
+  if (Array.isArray(goat.onAnyEvent)) goat.onAnyEvent = goat.onAnyEvent.filter(item => String(item).toLowerCase() !== name);
+}
+
+function registerEventModule(eventModule, filePath) {
+  const goat = global.GoatBot;
+  const name = String(eventModule?.config?.name || "").toLowerCase();
+  if (!name || !eventModule.config.category || typeof eventModule.onStart !== "function" || !goat?.eventCommands) return false;
+  const previous = goat.eventCommands.get(name);
+  if (previous) removeEventHooks(name);
+  eventModule.location = filePath;
+  goat.eventCommands.set(name, eventModule);
+  if (typeof eventModule.onEvent === "function" && !goat.onEvent.includes(name)) goat.onEvent.push(name);
+  if (typeof eventModule.onAnyEvent === "function" && !goat.onAnyEvent.includes(name)) goat.onAnyEvent.push(name);
+  if (typeof eventModule.onLoad === "function") {
+    try {
+      const result = eventModule.onLoad(getModuleLoadContext());
+      if (result && typeof result.catch === "function") result.catch(() => {});
+    } catch (_) {}
+  }
+  return true;
+}
+
 const configObject = {
   name: "siyamai",
   aliases: ["sai"],
@@ -192,25 +273,32 @@ function verifyCodeSyntaxAndModule(code, tempHint = "verify") {
 }
 function reloadCommandFile(filePath) {
   try {
+    if (!fs.existsSync(filePath)) return false;
     const candidate = fs.readFileSync(filePath, "utf8");
     if (/child_process|eval\s*\(|new\s+Function|execSync|spawnSync|process\.exit/.test(candidate)) return false;
-    if (!fs.existsSync(filePath)) return false;
+    const check = verifyCodeSyntaxAndModule(candidate, path.basename(filePath, ".js"));
+    if (!check.valid) return false;
     delete require.cache[require.resolve(filePath)];
-    const cmd = require(filePath);
-    if (cmd && cmd.config && cmd.config.name) {
-      const cmdName = cmd.config.name.toLowerCase();
-      if (global.GoatBot && global.GoatBot.commands) {
-        global.GoatBot.commands.set(cmdName, cmd);
-      }
-      if (global.client && global.client.commands) {
-        global.client.commands.set(cmd.config.name, cmd);
-      }
-      return true;
-    }
-  } catch (e) {
+    const command = require(filePath);
+    return registerCommandModule(command, filePath);
+  } catch (_) {
     return false;
   }
-  return false;
+}
+
+function reloadEventFile(filePath) {
+  try {
+    if (!fs.existsSync(filePath)) return false;
+    const candidate = fs.readFileSync(filePath, "utf8");
+    if (/child_process|eval\s*\(|new\s+Function|execSync|spawnSync|process\.exit/.test(candidate)) return false;
+    const check = verifyCodeSyntaxAndModule(candidate, path.basename(filePath, ".js"));
+    if (!check.valid) return false;
+    delete require.cache[require.resolve(filePath)];
+    const eventModule = require(filePath);
+    return registerEventModule(eventModule, filePath);
+  } catch (_) {
+    return false;
+  }
 }
 
 async function backupFile(filePath) {
@@ -276,11 +364,8 @@ async function scanAllCommands(autoFix = false) {
           if (type === "command") {
             if (reloadCommandFile(fullPath)) fixedList.push(file); else failedFixList.push(file + " (লোড করা যায়নি)");
           } else {
-            delete require.cache[require.resolve(fullPath)];
-            const eventModule = require(fullPath);
-            if (!eventModule?.config?.name || typeof eventModule.onStart !== "function") throw new Error("Event module structure invalid");
-            global.GoatBot?.eventCommands?.set(String(eventModule.config.name).toLowerCase(), eventModule);
-            fixedList.push("events/" + file + " (restart প্রয়োজন হতে পারে)");
+            if (!reloadEventFile(fullPath)) throw new Error("Event module structure invalid or reload failed");
+            fixedList.push("events/" + file + " (reload হয়েছে)");
           }
         } catch (fixErr) { failedFixList.push(file + " (" + fixErr.message + ")"); }
       }
@@ -507,14 +592,20 @@ Return JSON: {"intent": "...", "query": "...", "description": "...", "shortName"
         if (!fs.existsSync(filePath)) return replyText(api, event, message, box("ফাইলটি পাওয়া যায়নি: " + name + ".js"));
         await backupFile(filePath);
         await fs.remove(filePath);
-        if (isEvent) global.GoatBot?.eventCommands?.delete(name);
-        else getCommandRegistry().delete(name);
+        if (isEvent) {
+          global.GoatBot?.eventCommands?.delete(name);
+          removeEventHooks(name);
+        } else {
+          const command = getCommandRegistry().get(name);
+          if (command) removeCommandHooks(name, command);
+          getCommandRegistry().delete(name);
+        }
         return replyText(api, event, message, box("🗑️ " + name + ".js Delete করা হয়েছে। Backup রাখা হয়েছে।"));
       }
       const backups = fs.existsSync(BACKUP_DIR) ? fs.readdirSync(BACKUP_DIR).filter(item => item.startsWith(name + ".js.") && item.endsWith(".bak")).sort().reverse() : [];
       if (!backups.length) return replyText(api, event, message, box("এই ফাইলের Backup পাওয়া যায়নি।"));
       await fs.copy(path.join(BACKUP_DIR, backups[0]), filePath);
-      if (isEvent) return replyText(api, event, message, box("♻️ Event ফাইল Restore হয়েছে। Event Loader-এর জন্য Bot Restart প্রয়োজন।"));
+      if (isEvent) return replyText(api, event, message, box(reloadEventFile(filePath) ? "♻️ Event ফাইল Restore ও Reload হয়েছে।" : "ফাইল Restore হয়েছে, তবে Event Reload ব্যর্থ হয়েছে।"));
       return replyText(api, event, message, box(reloadCommandFile(filePath) ? "♻️ " + name + ".js Restore ও Reload হয়েছে।" : "ফাইল Restore হয়েছে, তবে Reload ব্যর্থ হয়েছে।"));
     }
     if (parsed.intent === "EVENT_TOGGLE") {
@@ -542,9 +633,10 @@ Return JSON: {"intent": "...", "query": "...", "description": "...", "shortName"
       const name = String(parsed.target || "").replace(/\.js$/i, "").replace(/[^a-zA-Z0-9_-]/g, "").toLowerCase();
       const command = getCommandRegistry().get(name);
       if (!command) return replyText(api, event, message, box("কমান্ডটি পাওয়া যায়নি: " + name));
+      if (name === configObject.name) return replyText(api, event, message, box("SIYAMAI-কে নিজেকে Unload করতে দেওয়া যাবে না।"));
       unloadedCommands.set(name, command);
+      removeCommandHooks(name, command);
       getCommandRegistry().delete(name);
-      global.GoatBot.onChat = global.GoatBot.onChat.filter(item => item !== name);
       return replyText(api, event, message, box("⏸️ " + name + " Runtime থেকে Unload হয়েছে। ফাইল অক্ষত আছে।"));
     }
     if (parsed.intent === "LOAD_FILE") {
@@ -552,7 +644,8 @@ Return JSON: {"intent": "...", "query": "...", "description": "...", "shortName"
       const file = path.join(COMMANDS_DIR, name + ".js");
       if (!fs.existsSync(file)) return replyText(api, event, message, box("ফাইল পাওয়া যায়নি: " + name + ".js"));
       if (unloadedCommands.has(name)) {
-        getCommandRegistry().set(name, unloadedCommands.get(name));
+        const loaded = registerCommandModule(unloadedCommands.get(name), file);
+        if (!loaded) return replyText(api, event, message, box("❌ " + name + " আবার Load করা যায়নি।"));
         unloadedCommands.delete(name);
         return replyText(api, event, message, box("✅ " + name + " আবার Load করা হয়েছে।"));
       }
@@ -667,16 +760,8 @@ ${styleSample}
         if (fs.existsSync(filePath)) await backupFile(filePath);
         fs.writeFileSync(filePath, fixedCode, "utf8");
         let loaded = false;
-        if (destination === "event") {
-          try {
-            delete require.cache[require.resolve(filePath)];
-            const eventModule = require(filePath);
-            if (!eventModule?.config?.name || typeof eventModule.onStart !== "function") throw new Error("Event module structure invalid");
-            global.GoatBot.eventCommands.set(String(eventModule.config.name).toLowerCase(), eventModule);
-            if (eventModule.onEvent && !global.GoatBot.onEvent.includes(eventModule.config.name)) global.GoatBot.onEvent.push(eventModule.config.name);
-            loaded = true;
-          } catch (_) {}
-        } else loaded = reloadCommandFile(filePath);
+        if (destination === "event") loaded = reloadEventFile(filePath);
+        else loaded = reloadCommandFile(filePath);
         if (!loaded) return replyText(api, event, message, box("❌ ফাইলটি তৈরি হয়েছে কিন্তু Runtime-এ Load করা যায়নি। Backup রাখা হয়েছে।"));
         return replyText(api, event, message, box("✅ ফাইলটি যাচাই ও Messenger Bot-এর উপযোগী করে " + destination + " ফোল্ডারে " + cmdName + ".js নামে ইনস্টল করা হয়েছে।"));
       }
@@ -720,7 +805,9 @@ ${styleSample}
         if (!foundKey) {
           return replyText(api, event, message, box(`❌ "${target}" নামে কোনো কমান্ড চালু নেই।`));
         }
+        if (String(foundKey).toLowerCase() === configObject.name) return replyText(api, event, message, box("SIYAMAI-কে সাময়িকভাবে Delete করা যাবে না।"));
         unloadedCommands.set(foundKey, registry.get(foundKey));
+        removeCommandHooks(String(foundKey).toLowerCase(), registry.get(foundKey));
         registry.delete(foundKey);
         return replyText(api, event, message, box(`🗑️ "${foundKey}" কমান্ডটি সাময়িকভাবে ডিলিট করা হয়েছে। রিস্টার্ট দিলে বা লোড করতে বললে আবার চলে আসবে!`));
       }
@@ -728,9 +815,10 @@ ${styleSample}
       case "UNLOAD_ALL": {
         const selfName = configObject.name;
         let count = 0;
-        for (const [key, val] of registry.entries()) {
+        for (const [key, val] of Array.from(registry.entries())) {
           if (String(key).toLowerCase() !== selfName) {
             unloadedCommands.set(key, val);
+            removeCommandHooks(String(key).toLowerCase(), val);
             registry.delete(key);
             count++;
           }
@@ -740,7 +828,7 @@ ${styleSample}
 
       case "RELOAD_ALL": {
         for (const [key, val] of unloadedCommands.entries()) {
-          registry.set(key, val);
+          registerCommandModule(val, val.location || path.join(COMMANDS_DIR, key + ".js"));
         }
         unloadedCommands.clear();
         const files = fs.readdirSync(COMMANDS_DIR).filter(f => f.endsWith('.js') && !f.startsWith('_tmp_'));
@@ -884,7 +972,7 @@ async function sendSiyamReply(api, event, message, text) {
 
 module.exports = {
   config: configObject,
-  onLoad: function ({ api }) {
+  onLoad: function () {
     startAutoCheck();
   },
   onStart: async function ({ api, event, args, message, role }) {
