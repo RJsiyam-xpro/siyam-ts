@@ -215,6 +215,14 @@ async function resolveGroqModels() {
 
 async function callAI(messages, isJson = false) {
   const errors = [];
+  const providerLabels = {
+    gemini: "Gemini",
+    huggingface: "Hugging Face",
+    sambanova: "SambaNova",
+    cohere: "Cohere",
+    cloudflare: "Cloudflare",
+    openrouter: "OpenRouter"
+  };
   for (const name of providerConfig.getProviderOrder()) {
     const provider = AI_PROVIDERS[name];
     if (!provider.apiKey || (name === "cloudflare" && !provider.accountId)) continue;
@@ -243,10 +251,31 @@ async function callAI(messages, isJson = false) {
           if (answer) return String(answer).trim();
         }
         throw new Error("Empty provider response");
-      } catch (error) { errors.push(name + "/" + model + ": " + (error.response?.status || error.code || error.message)); }
+      } catch (error) {
+        const status = Number(error.response?.status) || 0;
+        errors.push({ name, status, code: error.code || "" });
+        // Authentication and billing errors apply to the whole provider, not just one model.
+        if (status === 401 || status === 402 || status === 403) break;
+      }
     }
   }
-  throw new Error(errors.length ? errors.slice(0, 5).join(" | ") : "কোনো API Key কনফিগার করা নেই।");
+  if (!errors.length) throw new Error("কোনো AI provider-এর API Key বা Account ID সেট করা নেই। Hosting Environment-এ সঠিক Key Variable যোগ করো।");
+  const reasons = new Map();
+  for (const item of errors) {
+    const reason = item.status === 401 || item.status === 403
+      ? "API Key ভুল, বাতিল বা permission নেই"
+      : item.status === 402
+        ? "Billing/Credit প্রয়োজন"
+        : item.status === 404
+          ? "Model ID পাওয়া যায়নি বা access নেই"
+          : item.status === 429
+            ? "Rate limit শেষ"
+            : item.status
+              ? "API request ব্যর্থ (HTTP " + item.status + ")"
+              : "Network/timeout সমস্যা";
+    reasons.set(item.name, reason);
+  }
+  throw new Error("AI Provider সমস্যা: " + Array.from(reasons, ([name, reason]) => (providerLabels[name] || name) + " — " + reason).join("; ") + ". Hosting Environment-এর Key, Billing ও Model Access যাচাই করো।");
 }
 function isBotAdmin(senderID, role = 0) {
   if (Number(role) >= 2) return true;
